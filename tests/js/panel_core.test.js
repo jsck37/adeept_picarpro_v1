@@ -135,3 +135,65 @@ test('clampAngle: значение зажимается лимитами', () =>
   assert.strictEqual(C.clampAngle(10, 60, 170), 60);
   assert.strictEqual(C.clampAngle(100, 100, 150), 100);
 });
+
+// ---- v1.6.17: окно captive portal и повёрнутая раскладка ----
+
+test('hasPortalMark: метку ставит только параметр portal=1', () => {
+  assert.strictEqual(C.hasPortalMark('?portal=1'), true);
+  assert.strictEqual(C.hasPortalMark('?portal=1&x=2'), true);
+  assert.strictEqual(C.hasPortalMark('?a=1&portal=1'), true);
+  assert.strictEqual(C.hasPortalMark('?a=1&portal=1&b=2'), true);
+  assert.strictEqual(C.hasPortalMark('?portal=10'), false, 'portal=10 — не метка');
+  assert.strictEqual(C.hasPortalMark('?portal=0'), false);
+  assert.strictEqual(C.hasPortalMark('?x=portal=1'), false, 'значение другого параметра');
+  assert.strictEqual(C.hasPortalMark('?reportal=1'), false);
+  assert.strictEqual(C.hasPortalMark(''), false);
+  assert.strictEqual(C.hasPortalMark(undefined), false);
+  assert.strictEqual(C.hasPortalMark(null), false);
+});
+
+test('portalKind: окно Android (wv в UA), мини-браузер Apple или настоящий браузер', () => {
+  const webview = 'Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36';
+  const chrome = 'Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36';
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+  const ipad = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+  const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+  assert.strictEqual(C.portalKind(webview, true), 'android');
+  assert.strictEqual(C.portalKind(webview, false), 'android', 'даже без тача — это WebView');
+  assert.strictEqual(C.portalKind(iphone, true), 'ios');
+  assert.strictEqual(C.portalKind(ipad, true), 'ios', 'iPadOS прикидывается Macintosh, но pointer coarse');
+  assert.strictEqual(C.portalKind(ipad, false), 'browser', 'Macintosh с мышью — десктоп');
+  assert.strictEqual(C.portalKind(chrome, true), 'browser', 'Chrome/Custom Tab — тот же движок, но без wv');
+  assert.strictEqual(C.portalKind(desktop, false), 'browser');
+  assert.strictEqual(C.portalKind('', false), 'browser');
+  assert.strictEqual(C.portalKind(undefined, false), 'browser');
+});
+
+test('openInBrowserUrl / withPortalMark: intent-ссылка на панель и адрес с меткой окна портала', () => {
+  assert.strictEqual(C.openInBrowserUrl('10.42.0.1:5000/', 'http://10.42.0.1:5000/?portal=1'),
+    'intent://10.42.0.1:5000/#Intent;scheme=http;S.browser_fallback_url=' +
+    'http%3A%2F%2F10.42.0.1%3A5000%2F%3Fportal%3D1;end');
+  assert.strictEqual(C.withPortalMark('http://10.42.0.1:5000/'), 'http://10.42.0.1:5000/?portal=1');
+  assert.strictEqual(C.withPortalMark('/?a=1'), '/?a=1&portal=1');
+  assert.strictEqual(C.withPortalMark(''), '?portal=1');
+  assert.strictEqual(C.withPortalMark(null), '?portal=1');
+  // для ссылки fallback с меткой разбирается обратно в тот же адрес
+  const url = C.openInBrowserUrl('10.42.0.1:5000/', C.withPortalMark('http://10.42.0.1:5000/'));
+  const fb = decodeURIComponent(/S\.browser_fallback_url=([^;]+);end$/.exec(url)[1]);
+  assert.strictEqual(fb, 'http://10.42.0.1:5000/?portal=1');
+});
+
+test('rotateStick: в повёрнутой раскладке экранные оси пересчитываются в оси джойстика', () => {
+  assert.deepStrictEqual(C.rotateStick(30, -40, false), [30, -40]);
+  assert.deepStrictEqual(C.rotateStick(30, -40, true), [-40, -30]);
+  // экранное «вправо» (палец к правому краю портретного окна) = «вверх» = вперёд
+  assert.deepStrictEqual(C.rotateStick(40, 0, true), [0, -40]);
+  assert.deepStrictEqual(C.rotateStick(0, 40, true), [40, 0]);     // экранное «вниз» = вправо
+  assert.deepStrictEqual(C.rotateStick(-40, 0, true), [0, 40]);    // экранное «влево» = назад
+  assert.deepStrictEqual(C.rotateStick(0, -40, true), [-40, 0]);  // экранное «вверх» = влево
+  assert.strictEqual(C.vectorToDir(...C.rotateStick(40, 0, true), 10), 'forward');
+  assert.strictEqual(C.vectorToDir(...C.rotateStick(0, 40, true), 10), 'steer_right');
+  assert.strictEqual(C.vectorToDir(...C.rotateStick(-40, 0, true), 10), 'backward');
+  assert.strictEqual(C.vectorToDir(...C.rotateStick(0, -40, true), 10), 'steer_left');
+  assert.strictEqual(C.vectorToDir(...C.rotateStick(3, 4, true), 10), 'stop', 'мёртвая зона сохраняется');
+});

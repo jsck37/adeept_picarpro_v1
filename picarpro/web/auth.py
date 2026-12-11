@@ -21,9 +21,13 @@ TOKEN_PARAM = 'token'
 
 # Пути, всегда открытые без токена (статика UI)
 PUBLIC_PREFIXES = (
-    '/', '/app.js', '/style.css', '/rpi_pinout.png', '/favicon.ico',
-    '/api/auth/check',
+    '/', '/app.js', '/boot.js', '/style.css', '/rpi_pinout.png',
+    '/favicon.ico', '/theme.js', '/panel-core.js', '/api/auth/check',
 )
+# Каталоги стататики UI: словари интерфейса (v1.6.8). v1.6.17: theme.js,
+# panel-core.js и translate/ раньше в список не попали — при заданном AUTH_TOKEN
+# тег <script> не может прислать токен, и панель грузилась без них.
+PUBLIC_DIR_PREFIXES = ('/translate/',)
 
 
 def token_required():
@@ -51,6 +55,9 @@ def request_authorized():
 
 def is_public_path(path):
     if path in PUBLIC_PREFIXES:
+        return True
+    # маршрут /translate/<fname> сам отдаёт только *.js из каталога словарей
+    if path.startswith(PUBLIC_DIR_PREFIXES):
         return True
     return path.startswith('/docs/')  # справочная информация — публичная
 

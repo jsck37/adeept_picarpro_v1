@@ -135,12 +135,64 @@
     return driver === me ? 'you' : 'other';
   }
 
+  // ==== v1.6.17: captive portal ============================================
+  // Метка ?portal=1 в адресе страницы. Её ставит redirect-сервер порта 80
+  // в ответ на проверку связности ОС (network.py), значит страницу открыло
+  // окно captive portal — Android «Регистрация в сети», мини-браузер iOS —
+  // либо браузер, запущенный из этого окна.
+  function hasPortalMark(search) {
+    return /(^|[?&])portal=1(?:&|$)/.test(String(search || ''));
+  }
+
+  // Где открыта страница: 'android' — системное окно входа на Android
+  // (WebView, в UA есть «wv»), 'ios' — мини-браузер Apple (CNA; iPadOS
+  // прикидывается Macintosh, но pointer coarse), 'browser' — настоящий
+  // браузер (в т.ч. Custom Tabs Android 13+: тот же Chrome, без «wv»).
+  function portalKind(ua, coarse) {
+    ua = String(ua || '');
+    if (/\bwv\b/.test(ua)) return 'android';
+    if (/(iPhone|iPod|iPad)/.test(ua)) return 'ios';
+    if (coarse && /\bMacintosh\b/.test(ua)) return 'ios';
+    return 'browser';
+  }
+
+  // Адрес кнопки «Открыть в браузер» в окне портала Android: ссылка с
+  // не-http схемой. Системное окно входа (Android 11+) на такую ссылку
+  // показывает системную страницу со ссылкой «Игнорировать и открыть
+  // браузер»; по ней окно закрывается, а адрес портала открывается в
+  // браузере (см. CHANGELOG v1.6.17). hostAndPath — «10.42.0.1:5000/»;
+  // fallback — адрес панели для WebView, которые сами разбирают intent://.
+  function openInBrowserUrl(hostAndPath, fallbackUrl) {
+    return 'intent://' + hostAndPath + '#Intent;scheme=http;S.browser_fallback_url='
+      + encodeURIComponent(fallbackUrl) + ';end';
+  }
+
+  // Тот же адрес панели с меткой окна портала: страница, открытая в браузере
+  // после перехода из окна портала, сразу входит в режим управления.
+  function withPortalMark(url) {
+    url = String(url || '');
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'portal=1';
+  }
+
+  // Джойстик на повёрнутом экране (окно портала остаётся портретным, а
+  // раскладка управления повёрнута на 90° — см. style.css). clientX/clientY
+  // дают смещение пальца в координатах ЭКРАНА; в системе джойстика оси
+  // другие: смещение экрана вправо = штрих вверх, вниз = штрих вправо.
+  // rotateStick(dx, dy, false) — экран не повёрнут, вектор не меняется.
+  // (|| 0 убирает «-0»: он появляется при -dx и мешает сравнению)
+  function rotateStick(dx, dy, rotated) {
+    return rotated ? [dy || 0, -dx || 0] : [dx, dy];
+  }
+
   var api = {
     mergeStatus: mergeStatus, reconnectDelay: reconnectDelay,
     vectorToDir: vectorToDir, keyAction: keyAction, combineKeys: combineKeys,
     camKeyDelta: camKeyDelta, stickToCam: stickToCam,
     stickToCamStep: stickToCamStep, clampAngle: clampAngle,
-    makeClientId: makeClientId, driverState: driverState
+    makeClientId: makeClientId, driverState: driverState,
+    hasPortalMark: hasPortalMark, portalKind: portalKind,
+    openInBrowserUrl: openInBrowserUrl, withPortalMark: withPortalMark,
+    rotateStick: rotateStick
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelCore = api;

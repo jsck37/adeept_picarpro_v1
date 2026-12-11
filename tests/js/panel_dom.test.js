@@ -71,11 +71,16 @@ test('два пальца: отпускание камерного джойст�
   const { w, ws, doc } = boot();
   const wheels = doc.getElementById('joystick-container');
   const cam = doc.getElementById('cam-joystick-container');
-  pointer(w, wheels, 'pointerdown', 1, 70, 10);      // вперёд
+  // v1.6.15: джойстик фиксированный — простое касание даёт «стоп», команда
+  // появляется только после движения пальца от точки касания
+  pointer(w, wheels, 'pointerdown', 1, 70, 100);
+  pointer(w, wheels, 'pointermove', 1, 70, 10);      // вперёд
+  const driven = moves(ws);
+  assert.strictEqual(driven.at(-1), 'forward');
   pointer(w, cam, 'pointerdown', 2, 100, 70);        // камера вправо
-  pointer(w, cam, 'pointerup', 2, 100, 70);          // камеру отпустили
-  assert.ok(!moves(ws).includes('stop'), 'колёса остановились при отпускании камеры');
-  assert.deepStrictEqual(moves(ws), ['forward']);
+  pointer(w, cam, 'pointermove', 2, 130, 70);
+  pointer(w, cam, 'pointerup', 2, 130, 70);          // камеру отпустили
+  assert.deepStrictEqual(moves(ws), driven, 'колёса остановились при отпускании камеры');
   pointer(w, wheels, 'pointerup', 1, 70, 10);
   assert.strictEqual(moves(ws).pop(), 'stop');
 });
@@ -561,9 +566,14 @@ test('полноэкранный режим: камера переносится
     'видео не перенесено в оверлей');
   // джойстик движения в оверлее управляет колёсами
   const fsWheels = doc.getElementById('fs-joystick-container');
-  pointer(w, fsWheels, 'pointerdown', 1, 70, 10);
+  // v1.6.15: фиксированный джойстик — команда после движения пальца
+  pointer(w, fsWheels, 'pointerdown', 1, 70, 100);
+  pointer(w, fsWheels, 'pointermove', 1, 70, 10);
   assert.strictEqual(moves(ws).pop(), 'forward');
   pointer(w, fsWheels, 'pointerup', 1, 70, 10);
+  // v1.6.17: «запас прокрутки» (системное окно портала не обновляет страницу
+  // жестом вниз) включается при входе в режим и снимается при выходе
+  assert.ok(doc.getElementById('scroll-guard'), 'нет поля запаса прокрутки');
   // выход возвращает видео в карточку
   doc.getElementById('drive-exit').click();
   assert.ok(!doc.body.classList.contains('drive-mode'));

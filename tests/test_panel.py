@@ -280,6 +280,7 @@ def test_panel_dom_js():
     if probe.returncode != 0:
         pytest.skip('jsdom не установлен (npm i jsdom; задайте NODE_PATH)')
     r = subprocess.run(['node', '--test', '--test-force-exit', '--test-timeout=15000',
-                        os.path.join(JS_DIR, 'panel_dom.test.js')],
-                       capture_output=True, text=True, timeout=120, env=env)
+                        os.path.join(JS_DIR, 'panel_dom.test.js'),
+                        os.path.join(JS_DIR, 'portal_dom.test.js')],   # v1.6.17: окно портала, кнопки «Радуга»/«YOLO»
+                       capture_output=True, text=True, timeout=180, env=env)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]

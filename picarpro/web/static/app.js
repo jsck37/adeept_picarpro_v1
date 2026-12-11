@@ -159,6 +159,12 @@ function updateDynamicLabels() {
     var n = out ? out.children.length : 0;
     countEl.textContent = tn('console_lines', n);
   }
+  // v1.6.17: тексты плашки окна портала — на текущем языке; высота плашки
+  // могла измениться (длиннее строки) — пересчитываем запас места
+  updatePortalTexts();
+  syncLedUI();
+  syncCvUI();
+  syncPortalReserve();
 }
 
 // Переключатель темы (светлая/тёмная). Логика хранения — в theme.js (грузится в <head>).
@@ -222,6 +228,9 @@ var hlSideOn = false;
 var hlLeftSignal = false;
 var hlRightSignal = false;
 var currentLedMode = 'off';
+// v1.6.17: текущий CV-режим — единственный источник для карточки «Компьютерное
+// зрение», бейджа и быстрой кнопки «YOLO» (обновляется статусом по WS)
+var currentCvMode = 'none';
 var lastSentDir = 'stop';
 var moveThrottle = 0;
 var craneArmClosed = false;
@@ -915,7 +924,8 @@ function updateStatus(d) {
     updateCraneGripUI();
   }
   if (d.cv_mode !== undefined) {
-    setCvBadge(d.cv_mode);
+    currentCvMode = d.cv_mode;
+    syncCvUI();   // v1.6.17: карточка, бейдж и кнопка «YOLO» — из одного места
   }
   if (d.headlight !== undefined) {
     hlMainOn = d.headlight;
@@ -958,9 +968,7 @@ function updateStatus(d) {
   }
   if (d.led_mode !== undefined) {
     currentLedMode = d.led_mode;
-    document.querySelectorAll('#led-group .gbtn').forEach(function(b) {
-      b.classList.toggle('active', b.dataset.led === currentLedMode);
-    });
+    syncLedUI();  // v1.6.17: карточка и быстрая кнопка «Радуга» — из одного места
   }
 }
 
@@ -1196,7 +1204,7 @@ function makeStick(container, knob, pad, onMove, onEnd) {
   // касания. Вектор команды = смещение пальца от места ПЕРВОГО касания
   // (origin), ограниченное радиусом основания; само касание без движения
   // даёт нулевую команду (робот не дёргается при простом тапе).
-  var activeId = null, rect = null, origin = null;
+  var activeId = null, rect = null, origin = null, rotated = false;
   function radius() {
     if (!rect) {          // rect кэшируется на время драга (без reflow на каждый move)
       var b = container.getBoundingClientRect();
@@ -1206,7 +1214,10 @@ function makeStick(container, knob, pad, onMove, onEnd) {
   }
   function handle(e) {
     var c = radius();
-    var dx = e.clientX - origin.x, dy = e.clientY - origin.y;
+    // v1.6.17: в повёрнутой раскладке смещение пересчитывается из экранных
+    // осей в оси джойстика (rotateStick; rotated выяснен при pointerdown)
+    var v = PanelCore.rotateStick(e.clientX - origin.x, e.clientY - origin.y, rotated);
+    var dx = v[0], dy = v[1];
     var dist = Math.sqrt(dx * dx + dy * dy);
     if (dist > c.r) { dx = dx / dist * c.r; dy = dy / dist * c.r; }
     knob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))';
@@ -1224,6 +1235,7 @@ function makeStick(container, knob, pad, onMove, onEnd) {
     if (activeId !== null) return;
     activeId = e.pointerId;
     rect = null;
+    rotated = stickRotated(container);
     origin = { x: e.clientX, y: e.clientY };
     try { container.setPointerCapture(e.pointerId); } catch (err) {}
     knob.classList.remove('spring-back');
@@ -1344,10 +1356,210 @@ var driveStage = document.getElementById('drive-stage');
 var cameraWrap = document.querySelector('#card-camera .camera-wrap');
 var CAMERA_BODY = 'camera-body';
 
+// ---- v1.6.17: captive portal («Регистрация в сети») --------------------------
+// Системное окно, которое Android/iOS открывают при подключении к Wi-Fi
+// робота, оставляет страницу портретной: в нём нет ни fullscreen, ни
+// блокировки ориентации, а свайп вниз от верха страницы считается жестом
+// «обновить» и ПЕРЕЗАГРУЖАЕТ её (поэтому при движении ползунка страница
+// обновлялась). Здесь три меры:
+//   • «запас прокрутки»: в режиме управления страница держится прокрученной
+//     на DRIVE_SCROLL_Y вниз (поле #scroll-guard) — SwipeRefreshLayout окна
+//     игнорирует свайпы, пока страница может прокрутиться вверх;
+//   • раскладка повёрнута на 90° (style.css, телефон держат верхом влево),
+//     координаты джойстиков пересчитывает stickRotated;
+//   • плашка «Открыть в браузер»: в настоящем браузере первый же тап даёт
+//     fullscreen и горизонталь (armFsOnFirstTap ниже). Кнопка ведёт по
+//     intent://-ссылке: окно портала Android 11+ показывает системную
+//     страницу со ссылкой «Игнорировать и открыть браузер», по ней окно
+//     закрывается и адрес панели открывается в браузере. В iOS и Android 10
+//     это не работает — там запасной путь вручную (адрес + «Копировать»).
+// Метка ?portal=1 в адресе — от redirect-сервера порта 80 (network.py).
+var PORTAL = PanelCore.hasPortalMark(location.search);
+var PORTAL_KIND = 'browser';
+if (PORTAL) {
+  // iPad: Safari и мини-браузер Apple неотличимы по UA; в настоящем браузере
+  // есть Fullscreen API — значит, переходить никуда не нужно
+  var portalFsOk = false;
+  try { portalFsOk = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled); } catch (e) {}
+  var portalUaKind = PanelCore.portalKind(navigator.userAgent, isCoarsePointer());
+  if (!(portalUaKind === 'ios' && portalFsOk)) PORTAL_KIND = portalUaKind;
+}
+if (PORTAL && PORTAL_KIND === 'browser') {
+  // в настоящем браузере метка не нужна (адрес виден в строке): убираем,
+  // чтобы закладка или обновление страницы не зависели от неё
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+}
+var DRIVE_SCROLL_Y = 600;
+var PORTAL_STUCK_MS = 1500;
+var portalBanner = document.getElementById('portal-banner');
+var portalHint = document.getElementById('portal-hint');
+var portalManual = document.getElementById('portal-manual');
+var portalAddr = document.getElementById('portal-addr');
+var portalOpenLink = document.getElementById('portal-open');
+var portalCopyBtn = document.getElementById('portal-copy');
+var portalCloseBtn = document.getElementById('portal-close');
+var portalStuckTimer = null;
+var portalHidden = false;
+
+function isCoarsePointer() {
+  try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+}
+// В окне портала из режима вышли вручную — до закрытия этого окна не навязываем
+function portalSessionOff() {
+  try { return sessionStorage.getItem('picarpro_portal_drive') === '0'; } catch (e) { return false; }
+}
+function driveForcedByPortal() {
+  return PORTAL && !portalSessionOff();
+}
+// Входить ли в режим управления при открытии страницы: тач-устройство и либо
+// окно портала (даже если раньше выходили вручную — без режима управления
+// здесь не обойтись), либо пользователь не отказывался от авто-режима
+// (localStorage autoDrive ставит exitDriveMode).
+function driveWanted() {
+  if (!isCoarsePointer()) return false;
+  if (driveForcedByPortal()) return true;
+  var want = '1';
+  try { want = localStorage.getItem('autoDrive'); } catch (e) {}
+  return want !== '0';                         // сам вышел — не навязываем
+}
+function driveActive() {
+  return document.documentElement.classList.contains('drive-boot') ||
+    document.body.classList.contains('drive-mode');
+}
+
+// «Запас прокрутки»: пока режим включён, страница держится прокрученной вниз;
+// окно портала не начинает «обновление», если страница может прокрутиться
+// вверх. Скроллить пальцем не даёт touch-action:none у #drive-overlay,
+// поэтому запас меняется только здесь. Нужен только тач-устройствам — жест
+// «обновить» бывает только у них.
+function syncScrollGuard() {
+  if (!isCoarsePointer() || !driveActive()) return;
+  var y = 0;
+  try { y = window.pageYOffset || 0; } catch (e) {}
+  if (y < DRIVE_SCROLL_Y) {
+    try { window.scrollTo(0, DRIVE_SCROLL_Y); } catch (e) {}
+  }
+}
+window.addEventListener('scroll', syncScrollGuard, {passive: true});
+window.addEventListener('resize', onDriveLayout);
+window.addEventListener('orientationchange', onDriveLayout);
+function onDriveLayout() {
+  syncScrollGuard();
+  syncPortalReserve();
+  // при смене ориентации новые размеры применяются позже — сверяем ещё раз
+  setTimeout(function () { syncScrollGuard(); syncPortalReserve(); }, 250);
+}
+
+// Раскладка управления повёрнута на 90° (окно портала в портрете) — у
+// оверлея есть CSS-transform. В настоящем landscape его нет.
+function layoutRotated() {
+  if (!driveOverlay) return false;
+  var tr = '';
+  try { tr = getComputedStyle(driveOverlay).transform; } catch (e) {}
+  return !!tr && tr !== 'none';
+}
+function stickRotated(container) {
+  if (!driveOverlay || !driveOverlay.contains(container)) return false;   // джойстики панели не повёрнуты
+  return layoutRotated();
+}
+
+function portalUrl() {
+  return location.protocol + '//' + location.host + '/';
+}
+// Плашку показываем только в системном окне портала и пока включён режим
+function portalBannerWanted() {
+  return !!(PORTAL && PORTAL_KIND !== 'browser' && !portalHidden && driveActive());
+}
+function updatePortalTexts() {
+  var ios = PORTAL_KIND === 'ios';
+  if (portalHint) portalHint.textContent = t('portal_android_hint');
+  if (portalManual) portalManual.textContent = t(ios ? 'portal_ios_manual' : 'portal_android_manual');
+  if (portalAddr) portalAddr.value = portalUrl();
+}
+function syncPortalBanner() {
+  if (!portalBanner) return;
+  var show = portalBannerWanted();
+  portalBanner.classList.toggle('visible', show);
+  portalBanner.classList.toggle('ios', PORTAL_KIND === 'ios');
+  if (!show) {
+    if (portalStuckTimer) { clearTimeout(portalStuckTimer); portalStuckTimer = null; }
+    portalBanner.classList.remove('stuck');
+  } else {
+    // уже пробовали перейти — показываем путь вручную сразу
+    var tried = false;
+    try { tried = sessionStorage.getItem('picarpro_portal_tried') === '1'; } catch (e) {}
+    portalBanner.classList.toggle('stuck', tried);
+  }
+  if (portalOpenLink) {
+    // intent://-ссылка: в браузере откроется тот же адрес панели, что и в окне портала
+    portalOpenLink.href = PanelCore.openInBrowserUrl(location.host + '/',
+      PanelCore.withPortalMark(portalUrl()));
+  }
+  // класс на <html> ставит boot.js (запас места до app.js); держим, пока плашка видна
+  document.documentElement.classList.toggle('portal-ui', show);
+  syncPortalReserve();
+}
+// В повёрнутой раскладке над управлением оставлено место ровно под плашку
+function syncPortalReserve() {
+  var px = 0;
+  if (portalBanner && portalBanner.classList.contains('visible') && layoutRotated()) {
+    px = Math.ceil(portalBanner.getBoundingClientRect().bottom + 4);
+  }
+  document.documentElement.style.setProperty('--portal-reserve', (px > 0 ? px : 0) + 'px');
+}
+
+if (portalOpenLink) portalOpenLink.addEventListener('click', function() {
+  if (portalStuckTimer) clearTimeout(portalStuckTimer);
+  portalBanner.classList.remove('stuck');
+  try { sessionStorage.setItem('picarpro_portal_tried', '1'); } catch (e) {}
+  // страница никуда не ушла (Android 10, WebView без обработки intent://)
+  // или в неё вернулись назад из страницы ошибки — показываем путь вручную
+  portalStuckTimer = setTimeout(function() {
+    portalStuckTimer = null;
+    portalBanner.classList.add('stuck');
+    syncPortalReserve();
+  }, PORTAL_STUCK_MS);
+});
+if (portalCloseBtn) portalCloseBtn.addEventListener('click', function() {
+  portalHidden = true;          // до следующей загрузки страницы
+  syncPortalBanner();
+});
+if (portalCopyBtn) portalCopyBtn.addEventListener('click', copyPortalAddr);
+function copyPortalAddr() {
+  var addr = portalUrl();
+  function report(ok) {
+    toast(ok ? t('portal_copied_fmt', {s: addr}) : t('portal_copy_select'), ok ? 'success' : 'info');
+  }
+  // navigator.clipboard есть только на https; на http панели — выделение адреса
+  // в поле + execCommand('copy'); не вышло — адрес уже выделен, копируем
+  // через системное меню выделения
+  function legacy() {
+    var ok = false;
+    try {
+      if (portalAddr) {
+        portalAddr.value = addr;
+        portalAddr.select();
+        if (portalAddr.setSelectionRange) portalAddr.setSelectionRange(0, addr.length);
+      }
+      ok = document.execCommand('copy');
+    } catch (e) {}
+    report(ok);
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(addr).then(function() { report(true); }, legacy);
+      return;
+    }
+  } catch (e) {}
+  legacy();
+}
+
 function enterDriveMode() {
   if (!cameraWrap || !driveStage) return;
   driveStage.insertBefore(cameraWrap, driveStage.firstChild);
   document.body.classList.add('drive-mode');
+  // v1.6.17: ранний класс boot.js (оверлей до первого кадра) больше не нужен
+  document.documentElement.classList.remove('drive-boot');
   // пытаемся занять настоящий fullscreen (спрятать адресную строку браузера);
   // на iOS Safari Fullscreen API нет — оверлей и так закрывает весь экран
   var el = document.documentElement;
@@ -1359,8 +1571,15 @@ function enterDriveMode() {
   } catch (e) {}
   // v1.6.14: полноэкранный режим управления — в ГОРИзонтальной ориентации
   lockLandscape();
-  try { localStorage.setItem('autoDrive', '1'); } catch (e) {}
+  // запись «хочу авто-режим» не трогаем, если режим навязан окном портала:
+  // отказ пользователя (autoDrive=0) должен пережить подключение к Wi-Fi
+  if (!driveForcedByPortal()) {
+    try { localStorage.setItem('autoDrive', '1'); } catch (e) {}
+  }
   updateVideoFeed();
+  // v1.6.17: «запас прокрутки» от обновления страницы и плашка окна портала
+  syncScrollGuard();
+  syncPortalBanner();
 }
 // v1.6.14: блокировка горизонтальной ориентации (лучшее усилие).
 // Работает в Chrome/Android ТОЛЬКО в настоящем fullscreen — поэтому
@@ -1386,9 +1605,19 @@ function exitDriveMode() {
   // выход вручную = пользователь не хочет авто-полный экран при следующем
   // открытии страницы (в т.ч. после авто-редиректа captive portal)
   try { localStorage.setItem('autoDrive', '0'); } catch (e) {}
+  // v1.6.17: страница окна портала открывается с меткой ?portal=1, которая
+  // вернула бы режим при следующей загрузке — выход запоминаем на сессию окна
+  // (это же значение читают boot.js и driveWanted)
+  try { sessionStorage.setItem('picarpro_portal_drive', '0'); } catch (e) {}
+  document.documentElement.classList.remove('drive-boot');
   onWheelsEnd();
   onCamEnd();
   updateVideoFeed();
+  syncPortalBanner();
+  // «запас прокрутки» больше не нужен — возвращаем страницу к началу
+  if (isCoarsePointer()) {
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
 }
 
 var fsEnterBtn = document.getElementById('fs-enter-btn');
@@ -1411,15 +1640,17 @@ if (driveExitBtn) driveExitBtn.addEventListener('click', exitDriveMode);
 // повернуть телефон), а ПЕРВЫЙ ТАП в любой джойстик/кнопку доводит до
 // настоящего fullscreen с блокировкой горизонтальной ориентации —
 // см. armFsOnFirstTap ниже.
+// v1.6.17: условие входа — driveWanted (окно портала открывает режим всегда,
+// даже если раньше из него выходили).
 (function () {
-  var coarse = false;
-  try { coarse = window.matchMedia('(pointer: coarse)').matches; } catch (e) {}
-  if (!coarse || !driveOverlay) return;
-  var want = '1';
-  try { want = localStorage.getItem('autoDrive'); } catch (e) {}
-  if (want === '0') return;                    // сам вышел — не навязываем
-  if (document.body.classList.contains('drive-mode')) return;
-  enterDriveMode();
+  if (!driveOverlay) return;
+  if (driveWanted() && !document.body.classList.contains('drive-mode')) enterDriveMode();
+  // boot.js показал оверлей заранее, а app.js в режим не вошёл (сами выходили
+  // или это окно без тача) — снимаем сразу, не дожидаясь тайм-аута boot.js
+  if (!document.body.classList.contains('drive-mode')) {
+    document.documentElement.classList.remove('drive-boot');
+  }
+  syncPortalBanner();
 })();
 // первый жест в оверлее: полный экран + горизонталь (если ещё не в нём)
 (function () {
@@ -1538,41 +1769,32 @@ function emergencyStop() {
 // ---- Компьютерное зрение: режимы с оверлеем поверх камеры ---------------
 // (Color, CV Line, Hand, WatchDog, YOLO Mask). trackLineCV/trackHand/findColor/
 // watchDog стартуют как авто-режимы с камерой — сервер сам вешает оверлей.
-document.querySelectorAll('.cv-btn[data-cv]').forEach(function(btn) {
-  btn.addEventListener('click', function() {
-    document.querySelectorAll('.cv-btn[data-cv]').forEach(function(b) { b.classList.remove('active'); });
-    btn.classList.add('active');
-    var mode = btn.dataset.cv;
-    var handRow = document.getElementById('hand-color-row');
-    if (mode === 'none') {
-      setCvBadge('none');
-      sendCommand('auto', { func: 'stop' });
-      sendCommand('cv_mode', { mode: 'none' });
-      if (handRow) handRow.style.display = 'none';
-    } else if (mode === 'findlineCV') {
-      setCvBadge(mode);
-      sendCommand('auto', { func: 'trackLineCV' });
-      if (handRow) handRow.style.display = 'none';
-    } else if (mode === 'trackHand') {
-      setCvBadge(mode);
-      sendCommand('auto', { func: 'trackHand' });
-      if (handRow) handRow.style.display = 'none';   // v1.6.10: рука — YOLO-pose, HSV не нужен
-    } else if (mode === 'findColor') {
-      setCvBadge(mode);
-      sendCommand('auto', { func: 'findColor' });
-      if (handRow) handRow.style.display = '';
-    } else if (mode === 'watchDog') {
-      setCvBadge(mode);
-      sendCommand('auto', { func: 'watchDog' });
-      if (handRow) handRow.style.display = 'none';
-    } else {
-      // чистые CV-режимы (YOLO Mask): только оверлей, робот стоит
-      setCvBadge(mode);
-      sendCommand('auto', { func: 'stop' });
-      sendCommand('cv_mode', { mode: mode });
-      if (handRow) handRow.style.display = 'none';
-    }
+//
+// v1.6.17: единая точка смены CV-режима — карточка и кнопка «YOLO» в
+// статус-баре полноэкранного режима. Текущий режим хранит currentCvMode:
+// его же подтверждает сервер (cv_mode в статусе по WebSocket).
+function setCvMode(mode) {
+  currentCvMode = mode;
+  syncCvUI();
+  var handRow = document.getElementById('hand-color-row');
+  if (handRow) handRow.style.display = (mode === 'findColor') ? '' : 'none';
+  if (mode === 'findlineCV') { sendCommand('auto', { func: 'trackLineCV' }); return; }
+  if (mode === 'trackHand') { sendCommand('auto', { func: 'trackHand' }); return; }   // v1.6.10: рука — YOLO-pose, HSV не нужен
+  if (mode === 'findColor') { sendCommand('auto', { func: 'findColor' }); return; }
+  if (mode === 'watchDog') { sendCommand('auto', { func: 'watchDog' }); return; }
+  // 'none' и чистые CV-режимы (YOLO Mask): робот стоит, оверлей — отдельно
+  sendCommand('auto', { func: 'stop' });
+  sendCommand('cv_mode', { mode: mode });
+}
+function syncCvUI() {
+  document.querySelectorAll('.cv-btn[data-cv]').forEach(function(b) {
+    b.classList.toggle('active', b.dataset.cv === currentCvMode);
   });
+  setQuickOn('fs-yolo', currentCvMode === 'yoloSeg');
+  setCvBadge(currentCvMode);
+}
+document.querySelectorAll('.cv-btn[data-cv]').forEach(function(btn) {
+  btn.addEventListener('click', function() { setCvMode(btn.dataset.cv); });
 });
 
 document.querySelectorAll('#hand-color-group .gbtn').forEach(function(btn) {
@@ -1690,12 +1912,27 @@ ledColorInput.addEventListener('change', function() {
     sendCommand('led', { mode: currentLedMode, color: hexToRgb(ledColorInput.value) });
   }
 });
+// v1.6.17: единая точка смены режима подсветки — карточка и кнопка «Радуга»
+// в статус-баре полноэкранного режима. Текущий режим хранит currentLedMode,
+// его же подтверждает сервер (led_mode в статусе по WebSocket).
+function setQuickOn(id, on) {
+  var q = document.getElementById(id);
+  if (q) q.className = 'quick-btn ' + (on ? 'on' : 'off');
+}
+function syncLedUI() {
+  document.querySelectorAll('#led-group .gbtn').forEach(function(b) {
+    b.classList.toggle('active', b.dataset.led === currentLedMode);
+  });
+  setQuickOn('fs-led-rainbow', currentLedMode === 'rainbow');
+}
+function setLedMode(mode) {
+  currentLedMode = mode;
+  syncLedUI();
+  sendCommand('led', { mode: currentLedMode, color: hexToRgb(ledColorInput.value) });
+}
 document.querySelectorAll('#led-group .gbtn').forEach(function(btn) {
   btn.addEventListener('click', function() {
-    document.querySelectorAll('#led-group .gbtn').forEach(function(b) { b.classList.remove('active'); });
-    btn.classList.add('active');
-    currentLedMode = btn.dataset.led;
-    sendCommand('led', { mode: currentLedMode, color: hexToRgb(ledColorInput.value) });
+    setLedMode(btn.dataset.led);
   });
 });
 
@@ -2242,6 +2479,20 @@ if (fsBuzzer) {
 }
 var fsCraneArm = document.getElementById('fs-crane-arm');
 if (fsCraneArm) fsCraneArm.addEventListener('click', toggleCraneArm);
+// v1.6.17: «Радуга» нижней подсветки (WS2812) и YOLO в статус-баре. Повторный
+// тап по активной кнопке выключает режим; состояние подтверждает сервер.
+var fsLedRainbow = document.getElementById('fs-led-rainbow');
+if (fsLedRainbow) {
+  fsLedRainbow.addEventListener('click', function() {
+    setLedMode(currentLedMode === 'rainbow' ? 'off' : 'rainbow');
+  });
+}
+var fsYolo = document.getElementById('fs-yolo');
+if (fsYolo) {
+  fsYolo.addEventListener('click', function() {
+    setCvMode(currentCvMode === 'yoloSeg' ? 'none' : 'yoloSeg');
+  });
+}
 
 // кнопки шапки
 document.getElementById('estop-btn').addEventListener('click', emergencyStop);

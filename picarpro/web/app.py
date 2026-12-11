@@ -136,6 +136,13 @@ def create_app(state):
         # применялась ДО отрисовки (CSP запрещает inline-скрипты).
         return _static('theme.js', 'application/javascript; charset=utf-8')
 
+    @app.route('/boot.js')
+    def js_boot():
+        # v1.6.17: ранний вход в режим управления (класс на <html> ещё до
+        # первой отрисовки). Как theme.js — отдельный файл в <head>, потому
+        # что CSP запрещает inline-скрипты.
+        return _static('boot.js', 'application/javascript; charset=utf-8')
+
     @app.route('/translate/<fname>')
     def translate_js(fname):
         # v1.6.8: словари интерфейса (ru — по умолчанию, en — дополнительный).

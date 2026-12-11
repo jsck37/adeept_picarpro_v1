@@ -255,9 +255,14 @@ class TestProbes:
         monkeypatch.setattr('picarpro.network.get_ap_ip', lambda: '10.42.0.1')
         assert portal_location('/', 'connectivitycheck.gstatic.com', 5000) \
             == 'http://10.42.0.1:5000/'
+        # v1.6.17: проверке связности ОС — корень с меткой окна портала
+        assert portal_location('/generate_204', 'connectivitycheck.gstatic.com', 5000,
+                               portal=True) == 'http://10.42.0.1:5000/?portal=1'
         # интерфейсов нет — падаем на Host запроса (без порта)
         monkeypatch.setattr('picarpro.network.get_ap_ip', lambda: None)
         assert portal_location('/', '10.42.0.1:80', 5000) == 'http://10.42.0.1:5000/'
+        assert portal_location('/', '10.42.0.1:80', 5000, portal=True) \
+            == 'http://10.42.0.1:5000/?portal=1'
 
     def test_server_redirects_probe_to_portal(self, monkeypatch):
         from picarpro.network import start_redirect_server
@@ -265,7 +270,8 @@ class TestProbes:
         port = self._free_port()
         assert start_redirect_server(port=port, target_port=5000)
         status, location, _ = self._get(port, '/generate_204?x=1')
-        assert (status, location) == (302, 'http://10.42.0.1:5000/')
+        # v1.6.17: метка ?portal=1 — страницу откроет окно «Регистрация в сети»
+        assert (status, location) == (302, 'http://10.42.0.1:5000/?portal=1')
 
     def test_server_keeps_path_and_falls_back_to_host(self, monkeypatch):
         from picarpro.network import start_redirect_server
@@ -282,4 +288,4 @@ class TestProbes:
         assert start_redirect_server(port=port, target_port=5000)
         status, location, body = self._get(port, '/hotspot-detect.html',
                                            method='HEAD')
-        assert (status, location, body) == (302, 'http://10.42.0.1:5000/', b'')
+        assert (status, location, body) == (302, 'http://10.42.0.1:5000/?portal=1', b'')

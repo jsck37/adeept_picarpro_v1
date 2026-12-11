@@ -282,6 +282,10 @@
     q_side: 'Side',
     q_buzzer: 'Beep',
     q_claw: 'Claw',
+    // v1.6.17: rainbow bottom light and YOLO in the status bar
+    q_rainbow_title: 'Bottom light: rainbow (on/off)',
+    q_yolo: 'YOLO',
+    q_yolo_title: 'YOLO: boxes and masks of detected objects (on/off)',
     // ---- toasts etc ----
     toast_estop: 'EMERGENCY STOP',
     toast_not_driver: 'Controlled by another device — press "Take control"',
@@ -433,5 +437,15 @@
     adm_block_done: 'Device cut off',
     adm_err_wrong: 'Wrong password',
     adm_err_locked: 'Too many attempts — wait',
+    // ---- v1.6.17: captive portal sign-in window ----
+    portal_title: 'This is the sign-in window, not a browser',
+    portal_open_browser: 'Open in browser',
+    portal_android_hint: 'In the browser the panel opens full screen in landscape. After tapping, choose “Continue anyway via browser” in the system window.',
+    portal_android_manual: 'If the browser did not open: go back, choose “Use this network as is” in the menu (three dots in the corner), then open the browser and enter:',
+    portal_ios_manual: 'Full screen is not available in this window. Tap “Cancel”, open Safari and go to:',
+    portal_copy: 'Copy',
+    portal_copied_fmt: 'Address copied: {s}',
+    portal_copy_select: 'Could not copy automatically — the address is selected, copy it from the text menu',
+    portal_close: 'Hide the hint',
 };
 })(typeof window !== 'undefined' ? window : this);

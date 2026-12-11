@@ -477,16 +477,33 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .auto-estop-btn:active{background:var(--danger-deep);transform:scale(.98)}
 
 /* --- полноэкранный режим камеры (drive mode) --- */
-#drive-overlay{display:none;position:fixed;inset:0;z-index:500;background:#000;flex-direction:column}
+#drive-overlay{display:none;position:fixed;inset:0;z-index:500;background:#000;flex-direction:column;touch-action:none}
 body.drive-mode #drive-overlay{display:flex}
+/* v1.6.17: класс на <html> вешает boot.js из <head> ещё до app.js — оверлей
+   виден с первой отрисовки, иначе в окне портала панель успевает мелькнуть
+   портретом. app.js снимает класс, войдя в режим; boot.js — через 3 с, если
+   app.js так и не ответил */
+html.drive-boot #drive-overlay{display:flex}
+html.drive-boot .app-shell{display:none!important}
 body.drive-mode{overflow:hidden}
 body.drive-mode .app-shell{display:none!important}
+/* v1.6.17: на тач-устройстве документ в режиме управления остаётся
+   прокручиваемым с «запасом» вниз (#scroll-guard): системное окно портала
+   Android считает свайп от самого верха страницы жестом «обновить» и
+   перезагружает её; пока запас есть, жест обновления не срабатывает.
+   touch-action:none у #drive-overlay не даёт пальцом этот запас прокрутить */
+@media (pointer: coarse){
+  body.drive-mode{overflow-x:hidden;overflow-y:auto}
+}
 .drive-top{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:10px 12px;z-index:20;pointer-events:none}
 .drive-top .estop-btn,.drive-top .drive-exit-btn{pointer-events:auto}
 /* v1.6.14: подсказка «поверните телефон», когда блокировка горизонтали
    не сработала (iOS Safari: fullscreen есть, orientation.lock — нет) */
 .drive-rotate-hint{display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:20;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;background:rgba(0,0,0,.72);color:#ffd75e;font-size:.85rem;font-weight:600;pointer-events:none;white-space:nowrap}
-@media (orientation: portrait){
+/* v1.6.17: на тач-устройстве в портрете подсказка не нужна — раскладка
+   поворачивается (см. ниже). Осталась только для мыши/трекпада: там окно
+   браузера само не развернётся */
+@media (orientation: portrait) and (pointer: fine){
   body.drive-mode #drive-rotate-hint{display:flex}
 }
 .drive-exit-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;backdrop-filter:blur(6px)}
@@ -519,6 +536,63 @@ body.drive-mode .app-shell{display:none!important}
   .quick-btn span{font-size:.62rem}
   .drive-estop{padding:6px 12px}
 }
+
+/* v1.6.17: окно captive portal («Регистрация в сети» на Android, мини-браузер
+   iOS) остаётся портретным: в нём нет ни fullscreen, ни блокировки ориентации.
+   Поэтому на тач-устройстве в портрете раскладка управления повёрнута на 90°:
+   телефон нужно держать верхом влево — ровно так же, как в настоящем
+   landscape Android (Surface.ROTATION_90). Джойстики при этом работают в
+   экранных координатах, app.js пересчитывает вектор (PanelCore.rotateStick).
+   --portal-reserve — высота плашки «Открыть в браузер» над раскладкой
+   (ставит app.js по замеру; до его запуска — запас 150px) */
+@media (orientation: portrait) and (pointer: coarse){
+  html.drive-boot #drive-overlay,body.drive-mode #drive-overlay{
+    right:auto;bottom:auto;top:var(--portal-reserve,0px);left:0;
+    width:calc(100vh - var(--portal-reserve,0px));width:calc(100dvh - var(--portal-reserve,0px));
+    height:100vw;height:100dvw;
+    transform:translateX(100vw) rotate(90deg);transform-origin:0 0;
+  }
+  html.drive-boot #drive-rotate-hint,body.drive-mode #drive-rotate-hint{display:none}
+  /* «высота» раскладки = ширина портретного окна: те же размеры, что в узком landscape */
+  html.drive-boot .drive-joy,body.drive-mode .drive-joy{bottom:calc(58px + env(safe-area-inset-bottom))}
+  html.drive-boot .drive-joystick,body.drive-mode .drive-joystick{width:min(30vw,140px);height:min(30vw,140px)}
+  html.drive-boot .drive-quickbar,body.drive-mode .drive-quickbar{max-width:calc(100vh - var(--portal-reserve,0px) - 20px);max-width:calc(100dvh - var(--portal-reserve,0px) - 20px)}
+}
+html.portal-ui{--portal-reserve:150px}
+
+/* v1.6.17: «запас прокрутки» в режиме управления (почему — см. выше, у
+   body.drive-mode): высота заведомо больше экрана, app.js держит страницу
+   прокрученной на 600 px вниз, пока режим включён. Только тач-устройства */
+#scroll-guard{display:none}
+@media (pointer: coarse){
+  html.drive-boot #scroll-guard,body.drive-mode #scroll-guard{display:block;height:calc(100vh + 1600px);height:calc(100dvh + 1600px)}
+}
+
+/* --- v1.6.17: плашка «Открыть в браузер» в окне captive portal --- */
+/* в landscape — «таблетка» по центру верхней кромки, между «СТОП» и выходом;
+   содержимое сворачивается, чтобы не закрывать видео */
+#portal-banner{display:none;position:fixed;z-index:520;left:50%;top:calc(6px + env(safe-area-inset-top));transform:translateX(-50%);flex-direction:row;flex-wrap:wrap;align-items:center;gap:5px 10px;width:calc(100vw - 220px);max-width:460px;padding:8px 38px 8px 12px;border-radius:14px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);color:var(--text);font-size:.78rem;line-height:1.35;touch-action:none}
+#portal-banner.visible{display:flex}
+/* в портретном окне (раскладка под ней повёрнута) — во всю ширину экрана */
+@media (orientation: portrait){
+  #portal-banner{left:6px;right:6px;top:calc(6px + env(safe-area-inset-top));transform:none;width:auto;max-width:none;flex-direction:column;align-items:stretch;gap:6px;padding:8px 40px 8px 12px}
+}
+.portal-title{font-weight:600}
+.portal-hint{color:var(--text-2)}
+.portal-open{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:7px 14px;border-radius:10px;background:var(--brand-grad);color:#fff;font-size:.82rem;font-weight:600;white-space:nowrap;text-decoration:none}
+.portal-open svg{width:16px;height:16px}
+.portal-open:active{filter:brightness(1.08)}
+/* iOS: из мини-браузера в Safari программно не перейти — только путь вручную */
+#portal-banner.ios .portal-open,#portal-banner.ios .portal-hint{display:none}
+/* подсказка «вручную» и адрес — по умолчанию скрыты: появляются у iOS сразу,
+   на Android — если после нажатия кнопки окно никуда не перешло (.stuck) */
+.portal-manual,.portal-addr-row{display:none}
+#portal-banner.stuck .portal-manual,#portal-banner.ios .portal-manual{display:block}
+#portal-banner.stuck .portal-addr-row,#portal-banner.ios .portal-addr-row{display:flex;align-items:center;gap:6px}
+.portal-addr{flex:1 1 auto;min-width:0;font-size:.8rem;color:var(--text);background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:5px 8px}
+.portal-copy{flex:0 0 auto;min-height:32px;padding:5px 10px;border-radius:8px;background:var(--surface-2);color:var(--text-2);font-size:.76rem;font-weight:600;border:1px solid var(--border);white-space:nowrap}
+.portal-close{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--surface-2);color:var(--text-2)}
+.portal-close svg{width:12px;height:12px}
 
 
 
